@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -239,19 +240,23 @@ def lesson_label(course: Dict[str, Any]) -> str:
     return f"第{week}周 第{lesson}节 {date}".strip()
 
 
-def cdp_fetch_json(cdp: CDPClient, url: str, timeout: int = 20) -> Any:
+def cdp_fetch_json(cdp: CDPClient, url: str, timeout: int = 20, method: str = "GET", body: Optional[Dict[str, Any]] = None) -> Any:
+    headers = '{"Accept": "application/json, text/plain, */*"}'
+    if body is not None:
+        headers = '{"Accept": "application/json, text/plain, */*", "Content-Type": "application/json"}'
+    body_part = f",\n    body: {json.dumps(body)}" if body is not None else ""
     expression = f"""
 (async () => {{
   const token =
     sessionStorage.getItem("jy-application-resourcemanage-ui_STORAGE_KEY_JWT_TOKEN") ||
     localStorage.getItem("jy-application-resourcemanage-ui_STORAGE_KEY_JWT_TOKEN") ||
     "";
-  const headers = {{"Accept": "application/json, text/plain, */*"}};
+  const headers = {headers};
   if (token) headers["jwt-token"] = token;
   const response = await fetch({json.dumps(url)}, {{
-    method: "GET",
+    method: {json.dumps(method)},
     credentials: "include",
-    headers
+    headers{body_part}
   }});
   const text = await response.text();
   return {{ok: response.ok, status: response.status, url: response.url, text}};
@@ -289,11 +294,34 @@ def endpoint_map(api_base: str, course_id: int) -> Dict[str, str]:
     }
 
 
+TECL_RE = re.compile(r"[?&](?:teclIds|teclId)=(\d+)")
+
+
+def capture_tecl_from_events(cdp: CDPClient, seconds: float) -> str:
+    """Watch page network traffic until the page itself sends a request
+    carrying teclId/teclIds (new share URLs encrypt the id into a blob)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        cdp.ws.settimeout(max(0.1, min(1.0, deadline - time.time())))
+        try:
+            message = json.loads(cdp.ws.recv())
+        except Exception:
+            continue
+        if message.get("method") != "Network.requestWillBeSent":
+            continue
+        request = (message.get("params") or {}).get("request") or {}
+        blob = f"{request.get('url', '')} {request.get('postData', '')}"
+        match = TECL_RE.search(blob)
+        if match:
+            return match.group(1)
+    return ""
+
+
 def collect_data(args: argparse.Namespace, output_dir: Path) -> Dict[str, Any]:
     params = parse_url_params(args.url)
     tecl_id = params.get("teclId")
     if not tecl_id:
-        raise RuntimeError("URL is missing teclId.")
+        LOGGER.info("URL carries no plain teclId (likely an encrypted share link); it will be captured from page requests.")
     chrome = ChromeRunner(
         chrome_path=args.chrome_path,
         user_data_dir=Path(args.user_data_dir).resolve(),
@@ -309,10 +337,22 @@ def collect_data(args: argparse.Namespace, output_dir: Path) -> Dict[str, Any]:
         cdp.send("Network.enable")
         LOGGER.info("Opening course page")
         cdp.send("Page.navigate", {"url": args.url}, timeout=10)
-        cdp.pump(args.wait)
-        if args.manual_login_timeout:
-            LOGGER.info("Waiting %s seconds for manual login if needed", args.manual_login_timeout)
-            cdp.pump(args.manual_login_timeout)
+        if tecl_id:
+            cdp.pump(args.wait)
+            if args.manual_login_timeout:
+                LOGGER.info("Waiting %s seconds for manual login if needed", args.manual_login_timeout)
+                cdp.pump(args.manual_login_timeout)
+        else:
+            wait_total = float(args.wait) + max(0, args.manual_login_timeout) + 30
+            tecl_id = capture_tecl_from_events(cdp, wait_total)
+            if not tecl_id:
+                raise RuntimeError(
+                    "Could not capture teclId from page requests. Log in once in a normal"
+                    " browser, open the replay, and copy a play-center link that contains"
+                    " teclId=..., or increase --manual-login-timeout."
+                )
+            LOGGER.info("Captured teclId %s from page requests", tecl_id)
+            cdp.pump(3)
         raw_dir = output_dir / "raw"
         subject = cdp_fetch_json(cdp, subject_list_url(args.api_base, tecl_id))
         save_json(raw_dir / "subject_vod_list_new.json", subject)
@@ -335,7 +375,30 @@ def collect_data(args: argparse.Namespace, output_dir: Path) -> Dict[str, Any]:
             course_id = int(item["id"])
             LOGGER.info("Fetching course %s, week %s", course_id, item.get("weekNo"))
             course_data = {"record": item, "courseId": course_id, "endpoints": {}}
+            try:
+                show_response = cdp_fetch_json(
+                    cdp,
+                    f"{args.api_base.rstrip('/')}/course/ai/getAiFunctionShow",
+                    method="POST",
+                    body={"courseId": course_id},
+                )
+                show = show_response.get("data") or {}
+            except Exception as exc:
+                LOGGER.warning("getAiFunctionShow failed for %s: %s", course_id, exc)
+                show = {}
+            course_data["aiFunctionShow"] = show
+            ai_enabled = any(bool(value) for value in show.values()) if show else True
+            if show and not ai_enabled:
+                LOGGER.warning(
+                    "Course %s: all AI flags are 0 (courseSummaryShow/pptShow/transferShow/"
+                    "translateShow) - the platform never generated AI data for this lesson."
+                    " Use scripts/transcribe_lessons.py for local ASR instead.",
+                    course_id,
+                )
             for name, endpoint in endpoint_map(args.api_base, course_id).items():
+                if show and not ai_enabled:
+                    course_data["endpoints"][name] = {"__ai_disabled__": True}
+                    continue
                 try:
                     data = cdp_fetch_json(cdp, endpoint)
                     save_json(raw_dir / f"{course_id}_{name}.json", data)
@@ -571,6 +634,8 @@ def render_course_note(course: Dict[str, Any]) -> List[str]:
     lines.append(f"- 课程 ID：{record.get('id')}")
     lines.append(f"- 教师：{', '.join(record.get('teacNames') or [])}")
     lines.append(f"- 教室：{record.get('clroName') or ''}")
+    if any(isinstance(v, dict) and v.get("__ai_disabled__") for v in course.get("endpoints", {}).values()):
+        lines.append("- ⚠️ 本节平台 AI 数据未开通（getAiFunctionShow 全 0），无摘要/字幕可导出。")
     lines.append("")
     overview = summary.get("fullOverview")
     if overview:
@@ -614,6 +679,21 @@ def render_weekly_notes(payload: Dict[str, Any], output_dir: Path) -> Path:
         f"> 周次：{', '.join(str(item) for item in payload.get('weeks', []))}",
         "",
     ]
+    ai_all_disabled = bool(courses) and all(
+        course.get("aiFunctionShow") is not None
+        and not any(bool(value) for value in (course.get("aiFunctionShow") or {}).values())
+        for course in courses
+    )
+    if ai_all_disabled:
+        lines.extend([
+            "## ⚠️ 平台 AI 数据未开通",
+            "",
+            "本教学班的平台 AI 功能未开通（course/ai/getAiFunctionShow 全部为 0）：平台侧没有摘要、",
+            "思维导图和字幕可以导出，以下仅含课程结构元数据。请改走本地转写流程：",
+            "`scripts/transcribe_lessons.py` 从带音轨机位抽音频并转写，再基于转写稿整理知识点笔记",
+            "（完整用法见 SKILL.md 的 ASR fallback 流程）。",
+            "",
+        ])
     all_points: List[str] = []
     for course in courses:
         all_points.extend(get_summary(course).get("keyPoints") or [])

@@ -55,13 +55,17 @@ skill 名称：期末速成.skill
 这里粘贴 CVS play-center 回放链接
 ```
 
-课程链接最好长这样：
+课程链接两种格式都可以：
 
 ```text
+# 旧版（明文 teclId）
 https://cvs.seu.edu.cn/.../#/play-center?teclId=...&courseId=...&target=video
+
+# 新版加密分享链接（mko2GS... 一长串）
+https://cvs.seu.edu.cn/.../#/play-center?mko2GSKtqO2hOGpV...
 ```
 
-完整 `play-center` 链接比单独 `courseId` 更好，因为它通常包含 `teclId`，Agent 可以用它列出整门课的所有回放。
+完整 `play-center` 链接比单独 `courseId` 更好，它能让 Agent 列出整门课的所有回放。新式加密链接没有明文 `teclId`，Agent 会在打开页面后自动从页面自己的请求里抓取真实 `teclId`（也可以先用 `scripts/resolve_tecl.py` 单独解析）。
 
 ## 2. 想顺便按题型整理考点
 
@@ -385,6 +389,16 @@ rg -n "jwt-token|Authorization|Bearer|Cookie|password|token|SESSDATA|OPENAI_API_
 - 网络/VPN 冲突：让用户在本机浏览器登录，尽量复用本地会话。
 - 中文乱码：确保文件按 UTF-8 读写。
 - 多个 `weekly_data.json`：让用户选择课程或输出目录。
+- 笔记里只有课程结构没有内容：多半是这门课没开通平台 AI 功能（脚本会在笔记顶部给出横幅提示），改走本地转写流程（见更新日志 2026-10）。
+
+## 更新日志
+
+### 2026-10
+
+- 支持新版加密分享链接（`#/play-center?mko2GS...`）：导出时自动从页面请求中捕获真实 `teclId`；新增独立解析脚本 `scripts/resolve_tecl.py`。
+- 新增 AI 可用性门控：先查 `course/ai/getAiFunctionShow`，全 0 时跳过 AI 接口并在笔记中明确标注，不再产出空壳笔记。
+- 新增本地转写兜底 `scripts/transcribe_lessons.py`：平台 AI 未开通时，从带音轨机位（viewNum=5/3，注意 viewNum=1 是无声录屏）下载音频流，ffmpeg 抽音频 + 静音轨检测 + faster-whisper 转写（默认 medium 模型，支持课程术语 initial_prompt 纠正常见误听）。
+- 新增"Field Notes"实操清单：vodStatus -3（转码中）、静音轨不可恢复、断点续传下载、HF 镜像参数等。
 
 ## 许可证
 

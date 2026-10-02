@@ -34,3 +34,11 @@ cookies.txt
 secrets.*
 *.sqlite
 *.db
+
+# teclId resolver / ASR fallback artifacts
+tecl_id.txt
+transcribe_work/
+*.transcript.txt
+*.transcript.json
+*.SILENT.txt
+*.wav
