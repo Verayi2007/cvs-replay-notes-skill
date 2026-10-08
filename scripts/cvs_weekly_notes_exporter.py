@@ -181,13 +181,6 @@ def parse_weeks(text: str) -> Optional[List[int]]:
     return sorted(set(weeks))
 
 
-def parse_exam_types(text: str) -> List[str]:
-    separators = [",", "，", "、", ";", "；", "\n"]
-    for sep in separators[1:]:
-        text = text.replace(sep, separators[0])
-    return [item.strip() for item in text.split(",") if item.strip()]
-
-
 def fmt_seconds(value: Any) -> str:
     try:
         seconds = int(float(value))
@@ -480,149 +473,6 @@ def iter_mindmap_labels(nodes: List[Dict[str, Any]]) -> Iterable[Tuple[str, str]
             yield from iter_mindmap_labels(children)
 
 
-def collect_exam_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    candidates: List[Dict[str, Any]] = []
-    for course in payload.get("courses", []):
-        summary = get_summary(course)
-        mindmap = get_mindmap(course)
-        record = course["record"]
-        base = {
-            "week": week_of(course),
-            "lesson": lesson_label(course),
-            "courseId": record.get("id"),
-        }
-
-        for point in summary.get("keyPoints") or []:
-            text = normalize_text(point)
-            if text:
-                candidates.append({**base, "text": text, "source": "关键知识点", "weight": 5})
-
-        overview = normalize_text(summary.get("fullOverview") or "")
-        if overview:
-            candidates.append({**base, "text": truncate(overview, 380), "source": "本节主线", "weight": 4})
-
-        for skim in summary.get("documentSkims") or []:
-            overview = normalize_text(skim.get("overview") or "")
-            content = normalize_text(skim.get("content") or "")
-            combined = "：".join(item for item in [overview, content] if item)
-            if combined:
-                candidates.append({
-                    **base,
-                    "text": truncate(combined, 420),
-                    "source": f"分段课堂笔记 {fmt_range(skim)}".strip(),
-                    "weight": 4,
-                })
-
-        for label, time_text in iter_mindmap_labels(mindmap.get("nodes") or []):
-            candidates.append({
-                **base,
-                "text": label,
-                "source": f"知识框架 {time_text}".strip(),
-                "weight": 3,
-            })
-
-        for line in transcript_sample(course, limit=6):
-            text = normalize_text(line.replace("**", ""))
-            if text:
-                candidates.append({**base, "text": truncate(text, 320), "source": "课堂原话摘录", "weight": 2})
-
-    seen = set()
-    unique: List[Dict[str, Any]] = []
-    for item in candidates:
-        key = (item["week"], item["text"])
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(item)
-    return unique
-
-
-def exam_type_keywords(exam_type: str) -> List[str]:
-    text = exam_type.lower()
-    mapping = [
-        (("名词", "解释", "概念", "定义"), ["概念", "定义", "内涵", "含义", "本质", "特征", "文化", "资源", "审美"]),
-        (("简答", "简述", "问答"), ["特点", "作用", "功能", "原因", "影响", "意义", "方式", "路径", "原则", "要求"]),
-        (("论述", "分析", "综合"), ["关系", "意义", "价值", "影响", "发展", "融合", "文化", "旅游", "机制", "逻辑"]),
-        (("列举", "枚举", "举出"), ["类型", "分类", "包括", "要素", "方法", "阶段", "人物", "事件", "案例", "方式"]),
-        (("案例", "材料", "情境"), ["案例", "例如", "比如", "景区", "城市", "酒店", "人物", "事件", "实践", "现象"]),
-        (("比较", "辨析", "异同"), ["比较", "区别", "差异", "联系", "中外", "传统", "现代", "不同", "相同"]),
-    ]
-    for triggers, keywords in mapping:
-        if any(trigger in text for trigger in triggers):
-            return keywords
-    return ["概念", "特点", "作用", "意义", "类型", "案例", "关系", "影响"]
-
-
-def score_candidate(item: Dict[str, Any], exam_type: str) -> int:
-    text = item["text"]
-    keywords = exam_type_keywords(exam_type)
-    score = int(item.get("weight") or 1)
-    score += sum(3 for keyword in keywords if keyword in text)
-    if "：" in text or ":" in text:
-        score += 1
-    if len(text) <= 80:
-        score += 1
-    if any(mark in text for mark in ["第一", "第二", "第三", "一是", "二是", "三是"]):
-        score += 2
-    return score
-
-
-def question_stem(exam_type: str, text: str) -> str:
-    topic = truncate(text.split("：", 1)[0].split(":", 1)[0], 36)
-    if any(word in exam_type for word in ["名词", "解释"]):
-        return f"解释“{topic}”的含义。"
-    if any(word in exam_type for word in ["列举", "枚举"]):
-        return f"列举与“{topic}”相关的主要类型、要素或方法。"
-    if any(word in exam_type for word in ["案例", "材料", "情境"]):
-        return f"结合课堂案例，分析“{topic}”体现的旅游文化问题。"
-    if any(word in exam_type for word in ["比较", "辨析"]):
-        return f"比较“{topic}”相关概念或现象的异同。"
-    if any(word in exam_type for word in ["论述", "分析"]):
-        return f"论述“{topic}”在课程中的意义、作用与现实启示。"
-    return f"简答“{topic}”的核心内容。"
-
-
-def answer_frame(exam_type: str) -> str:
-    if any(word in exam_type for word in ["名词", "解释"]):
-        return "定义/内涵 -> 关键特征 -> 课程例子 -> 一句话点明意义。"
-    if any(word in exam_type for word in ["列举", "枚举"]):
-        return "先总说分类标准 -> 分点列出 -> 每点补一句解释或课堂例子。"
-    if any(word in exam_type for word in ["案例", "材料", "情境"]):
-        return "概括材料现象 -> 对应课程概念 -> 展开原因/影响 -> 给出评价或启示。"
-    if any(word in exam_type for word in ["比较", "辨析"]):
-        return "分别定义 -> 找共同点 -> 分角度比较差异 -> 总结适用场景。"
-    if any(word in exam_type for word in ["论述", "分析"]):
-        return "提出中心论点 -> 分层展开机制/价值/影响 -> 嵌入课堂例子 -> 回到现实意义。"
-    return "概念开头 -> 分点回答 -> 每点用课堂材料支撑 -> 简短总结。"
-
-
-def render_exam_type_review(payload: Dict[str, Any], output_dir: Path, exam_types_text: str, limit: int = 12) -> Optional[Path]:
-    exam_types = parse_exam_types(exam_types_text)
-    if not exam_types:
-        return None
-    candidates = collect_exam_candidates(payload)
-    lines = [
-        "# 按题型整理的考点预测",
-        "",
-        "> 说明：这是基于 CVS 平台 AI 摘要、分段概要、思维导图和转写片段生成的复习辅助，不保证命题命中。",
-        f"> 生成时间：{dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        "",
-    ]
-    for exam_type in exam_types:
-        ranked = sorted(candidates, key=lambda item: score_candidate(item, exam_type), reverse=True)[:limit]
-        lines.extend([f"## {exam_type}", "", f"**答题骨架：** {answer_frame(exam_type)}", ""])
-        for index, item in enumerate(ranked, 1):
-            lines.append(f"### {index}. {question_stem(exam_type, item['text'])}")
-            lines.append("")
-            lines.append(f"- **押题依据：** {item['source']}，{item['lesson']}")
-            lines.append(f"- **可用考点：** {item['text']}")
-            lines.append(f"- **答题提示：** 按“概念/观点 -> 分点展开 -> 课堂例子 -> 意义或评价”的顺序组织。")
-            lines.append("")
-    path = output_dir / "exam_type_review.md"
-    path.write_text("\n".join(lines), encoding="utf-8")
-    return path
-
-
 def render_course_note(course: Dict[str, Any]) -> List[str]:
     record = course["record"]
     summary = get_summary(course)
@@ -730,7 +580,6 @@ def main() -> int:
     parser.add_argument("--from-data", help="Existing weekly_data.json; skips browser crawling")
     parser.add_argument("--weeks", default="all", help="Weeks to include, e.g. all, 9-15, or 9,11,12,13")
     parser.add_argument("-o", "--output", default="./outputs", help="Output base directory")
-    parser.add_argument("--exam-types", default="", help="Optional question types, e.g. 名词解释,简答题,论述题,列举题,案例分析")
     parser.add_argument("--api-base", default=DEFAULT_API_BASE, help="CVS API base URL")
     parser.add_argument("--manual-login-timeout", type=int, default=90, help="Seconds to wait for manual login")
     parser.add_argument("--headless", action="store_true", help="Run browser without a visible window")
@@ -762,9 +611,6 @@ def main() -> int:
         payload = collect_data(args, output_dir)
     notes_path = render_weekly_notes(payload, output_dir)
     LOGGER.info("Wrote notes to %s", notes_path)
-    exam_path = render_exam_type_review(payload, output_dir, args.exam_types)
-    if exam_path:
-        LOGGER.info("Wrote exam type review to %s", exam_path)
     return 0
 
 

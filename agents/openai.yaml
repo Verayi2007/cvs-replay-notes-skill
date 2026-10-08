@@ -1,4 +1,4 @@
 interface:
-  display_name: "期末速成"
-  short_description: "把授权课程回放整理成按周笔记和题型考点复习材料（支持加密分享链接与本地转写兜底）"
-  default_prompt: "Use $final-exam-cram to export an authorized CVS replay course and organize week notes plus exam points by question type."
+  display_name: "CVS回放笔记"
+  short_description: "把授权课程回放整理成三段式学习笔记（全面笔记/考点归纳/课程通知）"
+  default_prompt: "Use $cvs-replay-notes to turn an authorized CVS replay page into three-part study notes."

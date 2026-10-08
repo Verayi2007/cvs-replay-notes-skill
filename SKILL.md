@@ -1,11 +1,11 @@
 ---
-name: final-exam-cram
-description: Export and organize authorized CVS/东南大学课程回放学习数据 into week-by-week notes and exam-type review material. Use when the user asks for 期末速成, crawl,抓取,导出,整理,总结,押题,按题型整理考点, or复盘 CVS course replay pages, especially URLs under cvs.seu.edu.cn play-center; includes the safe browser-login/CDP workflow, encrypted share-link teclId resolution, AI-availability gating, exact AI-summary/transcript APIs, a local faster-whisper ASR fallback for courses without platform AI data, compliance boundaries, and note-generation steps.
+name: cvs-replay-notes
+description: Export and organize authorized CVS/东南大学课程回放学习数据 into three-part study notes (全面课堂笔记/考点归纳/课程通知). Use when the user asks for crawl,抓取,导出,整理,总结,课程笔记, or复盘 CVS course replay pages, especially URLs under cvs.seu.edu.cn play-center; includes the safe browser-login/CDP workflow, encrypted share-link teclId resolution, AI-availability gating, exact AI-summary/transcript APIs, a local faster-whisper ASR fallback for courses without platform AI data, compliance boundaries, and note-generation steps.
 ---
 
 # 期末速成
 
-Use this skill to turn an authorized CVS course replay page into usable week-by-week course notes, then optionally reorganize the material by exam question type for final-exam review.
+Use this skill to turn an authorized CVS course replay page into three-part study notes: comprehensive lesson notes, exam-point summaries, and course announcements.
 
 ## Safety First
 
@@ -82,10 +82,6 @@ If the user only provides `courseId`, ask for a full play-center URL or `teclId`
      possible), ② 考点归纳 (exam points by importance, must-do problems highlighted),
      ③ 课程通知 (admin/announcements weakly related to content).
 
-4. Optionally generate exam-type review.
-   - Use the exporter's `--from-data` + `--exam-types` on saved AI data, or classify from
-     transcripts yourself. Present predictions with basis, not guaranteed answers.
-
 5. Validate before delivery.
    - Count lessons against `subject_vod_list_new`; state missing/silent/failed lessons
      explicitly in the notes.
@@ -98,7 +94,7 @@ The exporter can still be run alone when you only want the platform AI data
 
 ```powershell
 python .\scripts\cvs_weekly_notes_exporter.py "<CVS play-center URL>" --weeks all --manual-login-timeout 120
-python .\scripts\cvs_weekly_notes_exporter.py --from-data ".\outputs\weekly_xxx\weekly_data.json" --exam-types "名词解释,简答题,论述题"
+python .\scripts\cvs_weekly_notes_exporter.py --from-data ".\outputs\weekly_xxx\weekly_data.json"
 ```
 
 ## Commands
@@ -141,7 +137,7 @@ With `cvs_pipeline.py -o <dir>`:
 - `<dir>/回放媒体/*.mp4|*.wav|*.transcript.txt|*.transcript.json`: media + timestamped transcripts.
 - `<dir>/ai_data/*.json`: platform AI summaries/mind maps/subtitles when enabled.
 - `<dir>/.pipeline_state.json`: idempotent state; reruns skip done lessons and retry transient failures.
-- `weekly_data.json` / `weekly_notes.md` / `exam_type_review.md`: legacy exporter outputs (exporter-only path).
+- `weekly_data.json` / `weekly_notes.md`: legacy exporter outputs (exporter-only path).
 - Optional DOCX: use document tooling only after the Markdown content is correct.
 
 ## GitHub Hygiene
