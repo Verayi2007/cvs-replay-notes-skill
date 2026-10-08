@@ -1,44 +1,45 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
 
-# Local browser/session state
-.cvs-chrome-profile/
-.chrome*/
-
-# Generated course data and notes
-outputs/
-raw/
-weekly_data.json
-weekly_notes.md
-exam_type_review.md
-*.docx
-*.pdf
 
 # Course media and logs
-*.mp4
+# Generated course data and notes
+# Local browser/session state
+# Secrets
+# teclId resolver / ASR fallback artifacts
+*.SILENT.txt
+*.db
+*.docx
+*.flv
+*.log
+*.m3u8
 *.m4v
 *.mov
-*.webm
-*.flv
-*.m3u8
+*.mp4
+*.pdf
+*.py[cod]
+*.sqlite
+*.transcript.json
+*.transcript.txt
 *.ts
-*.log
-
-# Secrets
+*.wav
+*.webm
+.chrome*/
+.cvs-chrome-profile/
 .env
 .env.*
+.mypy_cache/
+.pipeline_state.json
+.pytest_cache/
+.ruff_cache/
+__pycache__/
 cookies.txt
+exam_type_review.md
+output/
+outputs/
+pipeline.lock
+raw/
 secrets.*
-*.sqlite
-*.db
-
-# teclId resolver / ASR fallback artifacts
 tecl_id.txt
+telemetry.jsonl
 transcribe_work/
-*.transcript.txt
-*.transcript.json
-*.SILENT.txt
-*.wav
+weekly_data.json
+weekly_notes.md

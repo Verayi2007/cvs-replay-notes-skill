@@ -37,6 +37,24 @@
 
 </div>
 
+# 快速开始（三条命令）
+
+```powershell
+# 0) 环境体检：缺什么会给出安装命令（--fix 自动装 pip 包）
+python scripts/env_check.py --fix
+
+# 1) 一条龙：解析链接 → 有 AI 字幕直接爬字幕，没有就下载转写 → 生成笔记数据包
+python scripts/cvs_pipeline.py --url "<回放链接>" -o "你的保存目录" --weeks all
+
+# 2) 把输出目录交给你的 Agent，按 SKILL.md 生成三段式课程笔记
+```
+
+环境不全？两种低门槛路线任选：
+- 本地转写：`pip install faster-whisper` + ffmpeg（免费，一次性约 500MB）
+- 云转写：开通阿里云百炼拿一个 `DASHSCOPE_API_KEY`（不装本地推理环境）
+
+---
+
 # 第一部分：用户指南
 
 这一部分给普通用户看。你不需要懂脚本，也不需要手动分析接口，只需要把下面的内容发给你的 Agent。

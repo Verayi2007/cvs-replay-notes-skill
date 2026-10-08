@@ -93,12 +93,13 @@ def transcribe(wav: Path, args: argparse.Namespace) -> None:
         return
 
     print(f"loading whisper '{args.model}' on {args.device} ({args.compute}) ...", flush=True)
-    model = WhisperModel(args.model, device=args.device, compute_type=args.compute)
+    cpu_threads = int(os.environ.get("WHISPER_CPU_THREADS") or 8)
+    model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=cpu_threads)
     started = time.time()
     segments_iter, info = model.transcribe(
         str(wav),
         language=args.lang,
-        beam_size=5,
+        beam_size=int(os.environ.get("WHISPER_BEAM", "1")),
         vad_filter=True,
         condition_on_previous_text=False,
         initial_prompt=args.prompt or None,

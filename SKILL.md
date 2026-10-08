@@ -51,96 +51,78 @@ If the user only provides `courseId`, ask for a full play-center URL or `teclId`
 
 ## Workflow
 
+0. **Environment check first (new users).**
+   - Run `python scripts/env_check.py` (add `--fix` to auto pip-install missing packages).
+   - It verifies Python, ffmpeg, Chrome/Edge, websocket-client, faster-whisper (or a
+     DASHSCOPE_API_KEY for cloud ASR), network/CVS reachability, and disk space; prints
+     copy-paste install commands for anything missing. Guide the user through them.
+
 1. Inspect local files before crawling.
-   - Reuse an existing clean exporter script if present, such as `cvs-weekly-notes-exporter/src/cvs_weekly_notes_exporter.py` or this skill's `scripts/cvs_weekly_notes_exporter.py`.
+   - Reuse an existing clean exporter if present (this skill's `scripts/` is the reference).
    - Check `.gitignore` before generating data.
 
-2. Run the exporter with a visible browser on first use.
-   - Use the user's real CVS play-center URL (plain teclId or encrypted share link).
-   - Ask the user to log in manually in the opened browser if needed.
-   - Keep the browser profile local and ignored, for example `.cvs-chrome-profile/`.
-   - If the URL is encrypted and you only need the id (not a full crawl), run `scripts/resolve_tecl.py` first and continue with the plain URL.
+2. **Run the unified pipeline (default path).**
+   ```powershell
+   python scripts/cvs_pipeline.py --url "<CVS play-center URL>" -o "<user-specified output dir>" --weeks all --prompt "<课程术语提示词>"
+   ```
+   One command covers the whole flow: resolve teclId (plain or encrypted share link) →
+   auto-login (CAS) if needed → per lesson: grab platform AI subtitles when enabled, else
+   download the audio-bearing stream, extract audio, silence-check, transcribe locally
+   (`--engine local`, default) or via Bailian cloud (`--engine bailian`) → write
+   `package_summary.json`. First use shows a browser window for manual login unless the
+   session persists; pass `--visible` to force it.
 
-3. Select replay records by week.
-   - Use `weekNo`/`weekNumber` from `subject_vod_list_new`.
-   - Include only records with `vodStatus == 5` unless the user asks to inspect unavailable records. `vodStatus -3` means the replay is still transcoding (common right after class); re-crawl later. `weekNo` may be null for make-up/orientation records — keep them, do not invent a week number.
-   - Preserve two lessons per week when present. Do not invent a missing week.
+3. Write the notes (agent work).
+   - Read `package_summary.json`; for each lesson marked `ai-subtitles`, read
+     `ai_data/*.json` (mind maps, summaries, `afterAssemblyList` transcript); for
+     `transcribed`, read `回放媒体/*.transcript.txt`.
+   - Organize by week → date → lesson; write knowledge-point notes with timestamps,
+     correcting ASR mishears from context (e.g. "拍摄语言" → Python).
+   - Produce the user's requested three-part structure: ① 全面笔记 (as complete as
+     possible), ② 考点归纳 (exam points by importance, must-do problems highlighted),
+     ③ 课程通知 (admin/announcements weakly related to content).
 
-4. Check AI availability, then fetch AI learning data per selected `courseId`.
-   - The exporter queries `getAiFunctionShow` per lesson first. When all flags are 0 it skips the AI endpoints and marks the lesson `__ai_disabled__` instead of writing empty shells — do not treat `data: null` responses as a bug in that case.
-   - Save raw JSON only inside an ignored local output directory.
-   - Prefer `summary/search` over `textSummary.summary` when it has `fullOverview` or `documentSkims`.
-   - Use `translate.afterAssemblyList` for timestamped examples and transcript evidence.
+4. Optionally generate exam-type review.
+   - Use the exporter's `--from-data` + `--exam-types` on saved AI data, or classify from
+     transcripts yourself. Present predictions with basis, not guaranteed answers.
 
-5. ASR fallback when platform AI data is disabled (ask the user before downloading media).
-   - Download the audio-bearing stream (viewNum=5 or 3, NOT viewNum=1) with `curl -L -C -` (the VOD server supports resume; long single connections drop on campus networks).
-   - Run `scripts/transcribe_lessons.py` on the files: it extracts 16 kHz mono audio, skips effectively-silent tracks (`volumedetect` mean below -55 dB — a noise-floor track cannot be recovered by gain), then transcribes with faster-whisper.
-   - Use the `medium` model by default on CPU (~1.3-1.5× realtime; `small` systematically mishears domain terms). Pass an `--initial prompt` naming the course and its terminology to fix recurring mishears (e.g. Python heard as "拍摄语言", 函数 as "韩词").
-   - Transcripts are saved as `.transcript.txt` (`[mm:ss] line`) and `.transcript.json`. Then write knowledge-point notes from the transcript yourself (step 6), correcting obvious mishears from context and keeping timestamps.
-
-6. Generate notes.
-   - Organize by week, then by lesson/date.
-   - Write knowledge-point notes, not a third-person diary of what the teacher did.
-   - Include timestamps for segmented knowledge points when available.
-   - For open-book exam notes, add answer-ready sections only after detailed weekly notes exist.
-
-7. Optionally generate exam-type review.
-   - Use `--exam-types` when the user gives question types.
-   - Classify candidates from key points, segment skims, mind maps, and transcript samples.
-   - Present results as predictions with basis, not guaranteed exam answers.
-   - Read `references/exam_planning.md` when designing richer exam-ready documents.
-
-8. Optionally append a self-test section.
-   - For skill-type exams (e.g. programming courses where "read this program and give the output" carries most of the points), append a small quiz set derived strictly from what the teacher actually covered: concept T/F, recall-the-number, program-output, and find-the-bug items, with a separate answer key explaining each.
-   - Quiz content must stay inside material already taught in the transcripts — no forward references to untaught constructs.
-
-9. Validate before delivery.
-   - Count selected weeks and lessons against `subject_vod_list_new`.
-   - Confirm missing weeks explicitly, e.g. "第10周无可用回放".
-   - Confirm any lesson skipped as silent or AI-disabled is stated in the notes.
+5. Validate before delivery.
+   - Count lessons against `subject_vod_list_new`; state missing/silent/failed lessons
+     explicitly in the notes.
    - Scan outputs for real tokens/cookies before sharing or committing.
 
-## Commands
+### Legacy / advanced: exporter-only path
 
-Use the bundled script when no project-specific exporter is available:
+The exporter can still be run alone when you only want the platform AI data
+(or the pipeline is unnecessary):
 
 ```powershell
 python .\scripts\cvs_weekly_notes_exporter.py "<CVS play-center URL>" --weeks all --manual-login-timeout 120
+python .\scripts\cvs_weekly_notes_exporter.py --from-data ".\outputs\weekly_xxx\weekly_data.json" --exam-types "名词解释,简答题,论述题"
 ```
 
-Resolve the teclId behind an encrypted share link only:
+## Commands
 
 ```powershell
-python .\scripts\resolve_tecl.py "<CVS share link with mko2GS... blob>"
+# 0) 环境体检（首次使用；--fix 自动装缺的 pip 包）
+python .\scripts\env_check.py --fix
+
+# 1) 一条龙：解析链接 → AI字幕优先/无则下载转写 → 生成笔记数据包
+python .\scripts\cvs_pipeline.py --url "<CVS play-center 链接>" -o "E:\课程笔记\高等数学" --weeks all --prompt "这是一节高等数学课，讲极限、导数、积分。"
+
+# 云转写（本机不想装 faster-whisper 时；需要 DASHSCOPE_API_KEY）
+python .\scripts\cvs_pipeline.py --url "<链接>" -o 输出目录 --engine bailian
+
+# 只看有哪些课；分批处理
+python .\scripts\cvs_pipeline.py --url "<链接>" --list
+python .\scripts\cvs_pipeline.py --url "<链接>" --limit 3
 ```
 
-Local ASR fallback (platform AI disabled; ask before downloading media):
+Useful pipeline options: `--weeks all|1-16|9,11`, `--prompt`（课程术语，显著纠正误听）,
+`--engine local|bailian`, `--model medium`, `--visible`（显示浏览器）, `--login-timeout 300`.
 
-```bash
-# China networks: mirror + disable Xet are set as script defaults; override by exporting your own.
-export HF_ENDPOINT=https://hf-mirror.com HF_HUB_DISABLE_XET=1
-python ./scripts/transcribe_lessons.py lesson1.mp4 lesson2.mp4 \
-  --model medium --prompt "这是一节大学C++编程课录音，讲函数、变量、循环、编译型语言。"
-```
-
-Reclassify existing data by exam question type without crawling again:
-
-```powershell
-python .\scripts\cvs_weekly_notes_exporter.py --from-data ".\outputs\weekly_xxx\weekly_data.json" --exam-types "名词解释,简答题,论述题,列举题,案例分析"
-```
-
-Useful options:
-
-```text
---weeks 9-15
---from-data ".\outputs\weekly_xxx\weekly_data.json"
---exam-types "名词解释,简答题,论述题,列举题,案例分析"
---output outputs
---manual-login-timeout 120
---headless
---user-data-dir ./.cvs-chrome-profile
---chrome-path "C:\Program Files\Google\Chrome\Application\chrome.exe"
-```
+单独解析加密链接里的 teclId：`python .\scripts
+esolve_tecl.py "<加密分享链接>"`。
 
 ## Field Notes (2026-10, from a full semester run)
 
@@ -153,12 +135,14 @@ Useful options:
 
 ## Output Expectations
 
-- `weekly_data.json`: structured local data for follow-up processing (includes per-lesson `aiFunctionShow`).
-- `raw/*.json`: raw local API responses; keep ignored/private.
-- `weekly_notes.md`: week-organized notes; carries a prominent banner when platform AI data is unavailable course-wide.
-- `*.transcript.txt` / `*.transcript.json`: local ASR output (ASR fallback path).
-- `exam_type_review.md`: generated only when `--exam-types` is provided.
-- Optional DOCX: use the document tooling only after the Markdown content is correct.
+With `cvs_pipeline.py -o <dir>`:
+
+- `<dir>/package_summary.json`: per-lesson outcomes (`ai-subtitles` / `transcribed` / `silent` / `no-audio-view` / transient failures) — the agent's index for note writing.
+- `<dir>/回放媒体/*.mp4|*.wav|*.transcript.txt|*.transcript.json`: media + timestamped transcripts.
+- `<dir>/ai_data/*.json`: platform AI summaries/mind maps/subtitles when enabled.
+- `<dir>/.pipeline_state.json`: idempotent state; reruns skip done lessons and retry transient failures.
+- `weekly_data.json` / `weekly_notes.md` / `exam_type_review.md`: legacy exporter outputs (exporter-only path).
+- Optional DOCX: use document tooling only after the Markdown content is correct.
 
 ## GitHub Hygiene
 
