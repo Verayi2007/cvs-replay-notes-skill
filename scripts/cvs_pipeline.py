@@ -62,8 +62,9 @@ def acquire_lock(here: Path) -> bool:
             old = int(lock.read_text(encoding="utf-8").strip() or 0)
         except ValueError:
             old = 0
-        if old and old in subprocess.run(["tasklist", "/FI", f"PID eq {old}", "/FI", "IMAGENAME eq python.exe"],
-                                         capture_output=True, text=True).stdout:
+        check = subprocess.run(["tasklist", "/FI", f"PID eq {old}", "/FI", "IMAGENAME eq python.exe"],
+                               capture_output=True)
+        if old and re.search(rf"python\.exe\s+{old}", (check.stdout or b"").decode("gbk", errors="ignore")):
             print(f"another pipeline instance is running (pid {old}); exit.", flush=True)
             return False
     lock.write_text(str(__import__("os").getpid()), encoding="utf-8")
@@ -126,6 +127,11 @@ def curl_download(url: str, dest: Path, tries: int = 8) -> bool:
         cur = dest.stat().st_size if dest.exists() else 0
         if expect and cur == expect:
             return True
+        if expect and cur > expect:
+            # 服务器忽略断点续传时会追加重复数据，文件已损坏：删掉从头来
+            print(f"    oversize ({cur} > {expect}), corrupt file removed", flush=True)
+            dest.unlink(missing_ok=True)
+            cur = 0
         print(f"    download {attempt}: {cur}/{expect}", flush=True)
         subprocess.run(["curl", "-sS", "-L", "-C", "-", "--max-time", "5400", "-o", str(dest), url],
                        capture_output=True)

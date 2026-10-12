@@ -121,6 +121,13 @@ def transcribe(wav: Path, args: argparse.Namespace) -> None:
                     f"({time.time() - started:.0f}s)",
                     flush=True,
                 )
+    if not segments:
+        # 有底噪但静音阈值没拦住、VAD 又筛不出语音的轨道
+        (wav.parent / f"{stem}.SILENT.txt").write_text(
+            "no speech segments detected after transcription (noise floor passed the "
+            "volume check but VAD found no speech)\n", encoding="utf-8")
+        print(f"NO-SPEECH {stem}: 0 segments; track has no usable speech", flush=True)
+        return
     out_json.write_text(json.dumps(segments, ensure_ascii=False, indent=1), encoding="utf-8")
     print(
         f"DONE {wav.name}: {written} segments, {info.duration / 60:.0f} min audio, "
